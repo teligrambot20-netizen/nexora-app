@@ -7,15 +7,12 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:workmanager/workmanager.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 const siteUrl = 'https://nexorabdshop.online/';
 const blue = Color(0xFF1D4ED8);
 final notifications = FlutterLocalNotificationsPlugin();
-const adminService = MethodChannel('nexora/admin_service');
-Future<void> startBg() async { try { await adminService.invokeMethod('start'); } catch (_) {} }
-Future<void> stopBg() async { try { await adminService.invokeMethod('stop'); } catch (_) {} }
-Future<void> askBattery() async { try { await adminService.invokeMethod('battery'); } catch (_) {} }
 
 Future<void> showNotif(int id, String title, String body) async {
   await notifications.show(
@@ -28,6 +25,30 @@ Future<void> showNotif(int id, String title, String body) async {
               importance: Importance.max,
               priority: Priority.high,
               icon: '@mipmap/ic_launcher')));
+}
+
+
+@pragma('vm:entry-point')
+Future<void> firebaseBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp();
+  // Notification payloads are shown by Android automatically when the app
+  // is in the background/closed; nothing else needed here.
+}
+
+/// Registers this device's FCM token with the Worker (admin session required),
+/// so the server can push new-order notifications instantly.
+Future<void> registerPushToken() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final cookie = prefs.getString('adminCookie') ?? '';
+    if (cookie.isEmpty) return;
+    await FirebaseMessaging.instance.requestPermission();
+    final token = await FirebaseMessaging.instance.getToken();
+    if (token == null || token.isEmpty) return;
+    await http.post(Uri.parse('${siteUrl}api/admin/push-token'),
+        headers: {'Content-Type': 'application/json', 'Cookie': cookie},
+        body: jsonEncode({'token': token})).timeout(const Duration(seconds: 15));
+  } catch (_) {}
 }
 
 /// Polls the admin-only endpoint with the saved admin session cookie.
@@ -53,28 +74,23 @@ Future<void> checkOrders() async {
   } catch (_) {}
 }
 
-@pragma('vm:entry-point')
-void callbackDispatcher() {
-  Workmanager().executeTask((task, inputData) async {
-    await notifications.initialize(
-        settings: const InitializationSettings(
-            android: AndroidInitializationSettings('@mipmap/ic_launcher')));
-    await checkOrders();
-    return true;
-  });
-}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(firebaseBackgroundHandler);
+  FirebaseMessaging.onMessage.listen((message) {
+    final n = message.notification;
+    if (n != null) {
+      showNotif(message.hashCode, n.title ?? 'Nexora Admin', n.body ?? '');
+    }
+  });
+  FirebaseMessaging.instance.onTokenRefresh.listen((_) => registerPushToken());
   await notifications.initialize(
       settings: const InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher')));
-  await Workmanager().initialize(callbackDispatcher);
-  await Workmanager().registerPeriodicTask('nexora-admin-check', 'nexoraAdminCheck',
-      frequency: const Duration(minutes: 15),
-      constraints: Constraints(networkType: NetworkType.connected));
   final prefs = await SharedPreferences.getInstance();
-  if ((prefs.getString('adminCookie') ?? '').isNotEmpty) await startBg();
+  if ((prefs.getString('adminCookie') ?? '').isNotEmpty) registerPushToken();
   runApp(const NexoraAdminApp());
 }
 
@@ -168,7 +184,7 @@ class _LoginPageState extends State<LoginPage> {
       await prefs.setString('adminCookie', cookie);
       await prefs.remove('lastOrderId');
       await requestNotifPermission();
-      await checkOrders(); await startBg(); await askBattery();
+      await checkOrders(); await registerPushToken();
       widget.onLogin();
     } catch (_) {
       setState(() => error = 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না।');
@@ -275,7 +291,7 @@ class _PanelPageState extends State<PanelPage> {
           // Panel logout returns to /login: clear saved session, back to app login.
           if (url.contains('/login')) {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.remove('adminCookie'); await stopBg();
+            await prefs.remove('adminCookie');
             widget.onLogout();
           }
         },
@@ -328,9 +344,9 @@ class _PanelPageState extends State<PanelPage> {
                 final granted = await requestNotifPermission();
                 await showNotif(1, 'Nexora Admin',
                     granted
-                        ? 'নোটিফিকেশন চালু আছে — অ্যাপ বন্ধ থাকলেও নতুন অর্ডার এলেই জানাব। ব্যাটারি সেভারে Allow/Unrestricted রাখুন।'
+                        ? 'নোটিফিকেশন চালু আছে — অ্যাপ বন্ধ থাকলেও নতুন অর্ডার এলেই সঙ্গে সঙ্গে জানাব।'
                         : 'নোটিফিকেশন বন্ধ আছে। ফোনের Settings থেকে চালু করুন।');
-                await startBg(); await askBattery(); checkOrders();
+                await registerPushToken(); checkOrders();
               },
             ),
             IconButton(
