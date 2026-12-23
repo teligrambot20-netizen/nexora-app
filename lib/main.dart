@@ -12,6 +12,10 @@ import 'package:workmanager/workmanager.dart';
 const siteUrl = 'https://nexorabdshop.online/';
 const blue = Color(0xFF1D4ED8);
 final notifications = FlutterLocalNotificationsPlugin();
+const adminService = MethodChannel('nexora/admin_service');
+Future<void> startBg() async { try { await adminService.invokeMethod('start'); } catch (_) {} }
+Future<void> stopBg() async { try { await adminService.invokeMethod('stop'); } catch (_) {} }
+Future<void> askBattery() async { try { await adminService.invokeMethod('battery'); } catch (_) {} }
 
 Future<void> showNotif(int id, String title, String body) async {
   await notifications.show(
@@ -69,6 +73,8 @@ Future<void> main() async {
   await Workmanager().registerPeriodicTask('nexora-admin-check', 'nexoraAdminCheck',
       frequency: const Duration(minutes: 15),
       constraints: Constraints(networkType: NetworkType.connected));
+  final prefs = await SharedPreferences.getInstance();
+  if ((prefs.getString('adminCookie') ?? '').isNotEmpty) await startBg();
   runApp(const NexoraAdminApp());
 }
 
@@ -162,7 +168,7 @@ class _LoginPageState extends State<LoginPage> {
       await prefs.setString('adminCookie', cookie);
       await prefs.remove('lastOrderId');
       await requestNotifPermission();
-      await checkOrders(); // baseline: don't notify for old orders
+      await checkOrders(); await startBg(); await askBattery();
       widget.onLogin();
     } catch (_) {
       setState(() => error = 'ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না।');
@@ -269,7 +275,7 @@ class _PanelPageState extends State<PanelPage> {
           // Panel logout returns to /login: clear saved session, back to app login.
           if (url.contains('/login')) {
             final prefs = await SharedPreferences.getInstance();
-            await prefs.remove('adminCookie');
+            await prefs.remove('adminCookie'); await stopBg();
             widget.onLogout();
           }
         },
@@ -322,9 +328,9 @@ class _PanelPageState extends State<PanelPage> {
                 final granted = await requestNotifPermission();
                 await showNotif(1, 'Nexora Admin',
                     granted
-                        ? 'নোটিফিকেশন চালু আছে — নতুন অর্ডার এলেই জানাব।'
+                        ? 'নোটিফিকেশন চালু আছে — অ্যাপ বন্ধ থাকলেও নতুন অর্ডার এলেই জানাব। ব্যাটারি সেভারে Allow/Unrestricted রাখুন।'
                         : 'নোটিফিকেশন বন্ধ আছে। ফোনের Settings থেকে চালু করুন।');
-                checkOrders();
+                await startBg(); await askBattery(); checkOrders();
               },
             ),
             IconButton(
