@@ -148,7 +148,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final email = TextEditingController();
+  final email = TextEditingController(text: 'marshal7510@gmail.com');
   final password = TextEditingController();
   bool busy = false, showPass = false, notifOn = false;
   String error = '';
@@ -208,7 +208,7 @@ class _LoginPageState extends State<LoginPage> {
             const Center(child: Text('শুধু অ্যাডমিনের জন্য',
                 style: TextStyle(fontSize: 16, color: Colors.grey))),
             const SizedBox(height: 36),
-            TextField(controller: email, keyboardType: TextInputType.emailAddress,
+            TextField(controller: email, readOnly: true, keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(labelText: 'অ্যাডমিন ইমেইল',
                     prefixIcon: Icon(Icons.email_outlined), border: OutlineInputBorder())),
             const SizedBox(height: 16),
@@ -297,9 +297,16 @@ class _PanelPageState extends State<PanelPage> {
         },
         onNavigationRequest: (req) {
           final url = req.url;
+          // Admin app only: panel (and login redirect) — no website/customer pages.
+          if (url.startsWith('https://nexorabdshop.online/panel') ||
+              url.startsWith('https://nexorabdshop.online/login') ||
+              url.startsWith('https://www.nexorabdshop.online/panel') ||
+              url.startsWith('https://www.nexorabdshop.online/login')) {
+            return NavigationDecision.navigate;
+          }
           if (url.startsWith('https://nexorabdshop.online') ||
               url.startsWith('https://www.nexorabdshop.online')) {
-            return NavigationDecision.navigate;
+            return NavigationDecision.prevent;
           }
           launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
           return NavigationDecision.prevent;
