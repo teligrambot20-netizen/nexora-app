@@ -116,10 +116,14 @@ class _GateState extends State<Gate> {
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) {
-      if (mounted) {
-        setState(() => loggedIn = (p.getString('adminCookie') ?? '').isNotEmpty);
+    SharedPreferences.getInstance().then((p) async {
+      var has = (p.getString('adminCookie') ?? '').isNotEmpty;
+      final at = p.getInt('adminLoginAt') ?? 0;
+      // After 1 month, require a fresh login.
+      if (has && at > 0 && DateTime.now().millisecondsSinceEpoch - at > 30 * 24 * 60 * 60 * 1000) {
+        await p.remove('adminCookie'); await p.remove('adminLoginAt'); has = false;
       }
+      if (mounted) setState(() => loggedIn = has);
     });
   }
 
@@ -182,6 +186,7 @@ class _LoginPageState extends State<LoginPage> {
       }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('adminCookie', cookie);
+      await prefs.setInt('adminLoginAt', DateTime.now().millisecondsSinceEpoch); // login lasts 1 month
       await prefs.remove('lastOrderId');
       await requestNotifPermission();
       await checkOrders(); await registerPushToken();
